@@ -3,7 +3,7 @@ import { LoaderCircle, Play, Square, TriangleAlert, X } from 'lucide-react'
 import { errorMessage, type AudioEngine } from '../audio/engine'
 import type { Sound } from '../../../shared/types'
 import { PAD_COLORS, padColor } from '../lib/colors'
-import { formatDuration, formatTimestamp } from '../lib/format'
+import { formatTimestamp, parseTimestamp } from '../lib/format'
 import { encodeWav } from '../lib/wav'
 import Modal from './Modal'
 
@@ -23,6 +23,14 @@ type Handle = 'start' | 'end'
 const PEAK_BUCKETS = 1000
 /** Seconds within which a handle counts as sitting at the very start or end. */
 const EDGE = 0.0005
+/** How far a handle moves per pixel while Shift is held, relative to a normal drag. */
+const FINE_DRAG = 0.1
+
+/**
+ * A handle being dragged. Each pointer move shifts it by the travel since `x` (client px), scaled
+ * down while Shift is held, from `t`, its unclamped time at `x`, so grabbing never makes it jump.
+ */
+type Drag = { handle: Handle; x: number; t: number }
 
 function clamp(n: number, lo: number, hi: number): number {
   return Math.min(Math.max(n, lo), hi)
@@ -43,6 +51,47 @@ function computePeaks(buffer: AudioBuffer): Float32Array {
   return peaks
 }
 
+/** A start or end time the user can type; applied on Enter or blur, nudged with Up/Down. */
+function TimeField({
+  label,
+  value,
+  onChange
+}: {
+  label: string
+  value: number
+  onChange(t: number): void
+}): React.JSX.Element {
+  // What the user is typing; null while not editing, so the field follows the handles.
+  const [text, setText] = useState<string | null>(null)
+  const apply = (): void => {
+    const t = text === null ? null : parseTimestamp(text)
+    if (t !== null) onChange(t)
+    setText(null)
+  }
+  return (
+    <input
+      type="text"
+      className="input trim-time"
+      aria-label={label}
+      title="m:ss.cc or seconds; Up/Down nudge by 0.01 s (Shift: 0.1 s)"
+      spellCheck={false}
+      value={text ?? formatTimestamp(value)}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={apply}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          apply()
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          setText(null)
+          onChange(value + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 0.1 : 0.01))
+        }
+      }}
+    />
+  )
+}
+
 /** Picks the kept part of a sound. Saving writes a trimmed copy; the original file is never changed. */
 export default function TrimDialog({
   sound,
@@ -55,7 +104,7 @@ export default function TrimDialog({
   const wave = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const skipAll = useRef(false)
-  const dragging = useRef<Handle | null>(null)
+  const drag = useRef<Drag | null>(null)
   const stopPreviewRef = useRef<(() => void) | null>(null)
   const api = window.fawtboard
 
@@ -191,6 +240,7 @@ export default function TrimDialog({
     return (
       <div
         className="trim-handle"
+        data-handle={which}
         role="slider"
         tabIndex={0}
         aria-label={which === 'start' ? 'Start' : 'End'}
@@ -252,23 +302,48 @@ export default function TrimDialog({
               className="trim-wave"
               onPointerDown={(e) => {
                 if (!source || e.button !== 0) return
-                const t = timeAt(e.clientX)
-                const toStart = Math.abs(t - start)
-                const toEnd = Math.abs(t - end)
-                const which: Handle =
-                  toStart < toEnd ? 'start' : toEnd < toStart ? 'end' : t < start ? 'start' : 'end'
-                dragging.current = which
+                const grip = e.target instanceof HTMLElement ? e.target.dataset.handle : undefined
+                let which: Handle
+                let t: number
+                if (grip === 'start' || grip === 'end') {
+                  // Picked up where it is: the pointer is rarely exactly on its line.
+                  which = grip
+                  t = grip === 'start' ? start : end
+                } else {
+                  t = timeAt(e.clientX)
+                  const toStart = Math.abs(t - start)
+                  const toEnd = Math.abs(t - end)
+                  which =
+                    toStart < toEnd
+                      ? 'start'
+                      : toEnd < toStart
+                        ? 'end'
+                        : t < start
+                          ? 'start'
+                          : 'end'
+                  move(which, t)
+                }
+                // The moved handle takes focus so the arrow keys fine-tune it next. preventDefault
+                // keeps the press from moving focus elsewhere afterwards.
+                e.preventDefault()
+                e.currentTarget.querySelector<HTMLElement>(`[data-handle="${which}"]`)?.focus()
                 e.currentTarget.setPointerCapture(e.pointerId)
-                move(which, t)
+                drag.current = { handle: which, x: e.clientX, t }
               }}
               onPointerMove={(e) => {
-                if (dragging.current) move(dragging.current, timeAt(e.clientX))
+                const d = drag.current
+                if (!d) return
+                const width = e.currentTarget.getBoundingClientRect().width
+                const t =
+                  d.t + ((e.clientX - d.x) / width) * duration * (e.shiftKey ? FINE_DRAG : 1)
+                drag.current = { ...d, x: e.clientX, t }
+                move(d.handle, t)
               }}
               onPointerUp={() => {
-                dragging.current = null
+                drag.current = null
               }}
               onPointerCancel={() => {
-                dragging.current = null
+                drag.current = null
               }}
             >
               {source ? (
@@ -293,9 +368,10 @@ export default function TrimDialog({
             </div>
             {source && (
               <div className="field-row">
-                <span className="trim-readout">
-                  {formatTimestamp(start)} – {formatTimestamp(end)} · {formatDuration(end - start)}
-                </span>
+                <TimeField label="Start time" value={start} onChange={(t) => move('start', t)} />
+                <span aria-hidden>–</span>
+                <TimeField label="End time" value={end} onChange={(t) => move('end', t)} />
+                <span className="trim-readout">{formatTimestamp(end - start)} kept</span>
                 <button
                   className="btn btn-small"
                   onClick={() => (previewing ? stopPreview() : startPreview())}
@@ -304,6 +380,12 @@ export default function TrimDialog({
                   {previewing ? 'Stop' : 'Preview'}
                 </button>
               </div>
+            )}
+            {source && (
+              <p className="field-hint">
+                Hold Shift while dragging for fine control. Arrow keys nudge the last moved handle
+                by 0.01&nbsp;s (Shift: 0.1&nbsp;s).
+              </p>
             )}
             {originalGone && sound.trim && (
               <p className="field-hint">
