@@ -1,0 +1,97 @@
+# Builds a downloadable Windows preview (portable exe, installer and Stream Deck plugin) for every
+# pull request targeting main, and posts/updates a comment on the PR with the direct download link.
+name: PR Preview
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # stamp-version.mjs counts commits.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck & lint
+        run: |
+          npm run typecheck -w @fawtboard/desktop
+          npm run lint -w @fawtboard/desktop
+
+      # After npm ci, which refuses a package.json that no longer matches the lockfile.
+      - id: version
+        run: node scripts/stamp-version.mjs
+
+      # The plugin goes first: the app bundles it.
+      - run: npm run pack -w @fawtboard/streamdeck-plugin
+
+      - name: Build Windows preview (portable + installer)
+        run: npm run build:win:preview -w @fawtboard/desktop
+
+      - name: Upload preview artifact
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: fawtboard-pr-${{ github.event.pull_request.number }}-windows
+          retention-days: 14
+          path: |
+            apps/desktop/dist/fawtboard-${{ steps.version.outputs.app }}-portable.exe
+            apps/desktop/dist/fawtboard-${{ steps.version.outputs.app }}-setup.exe
+            apps/streamdeck-plugin/dist/com.nick2191.fawtboard.streamDeckPlugin
+
+      - name: Comment preview link on PR
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+          VERSION: ${{ steps.version.outputs.app }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          MARKER="<!-- fawtboard-pr-preview -->"
+          BODY=$(cat <<EOF
+          $MARKER
+          ### Windows Preview Build (\`$SHORT_SHA\`)
+
+          **[Download preview build (ZIP)]($ARTIFACT_URL)** · [Workflow run]($RUN_URL)
+
+          Includes:
+          - \`fawtboard-$VERSION-portable.exe\` — run directly without installing *(quit any running copy in the tray first)*
+          - \`fawtboard-$VERSION-setup.exe\` — full Windows installer
+          - \`com.nick2191.fawtboard.streamDeckPlugin\` — Stream Deck plugin
+
+          <sub>Artifacts are kept for 14 days and updated automatically on every push to this PR.</sub>
+          EOF
+          )
+
+          EXISTING_ID=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq ".[] | select(.body | contains(\"$MARKER\")) | .id" | head -n 1)
+
+          if [ -n "$EXISTING_ID" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$EXISTING_ID" -f body="$BODY" >/dev/null
+          else
+            gh pr comment "$PR_NUMBER" --body "$BODY"
+          fi
