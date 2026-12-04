@@ -1917,8 +1917,8 @@ kbd {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 14px;
-  margin-left: -7px;
+  width: 16px;
+  margin-left: -8px;
   cursor: ew-resize;
 }
 
@@ -1927,8 +1927,8 @@ kbd {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 5px;
-  width: 3px;
+  left: 7px;
+  width: 2px;
   background: var(--text);
   box-shadow: 0 0 8px var(--accent-bg);
 }
@@ -1945,6 +1945,17 @@ kbd {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
+}
+
+.trim-time {
+  width: 88px;
+  height: 30px;
+  padding: 0 8px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .trim-actions {

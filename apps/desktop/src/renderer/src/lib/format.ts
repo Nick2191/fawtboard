@@ -13,3 +13,9 @@ export function formatTimestamp(seconds: number): string {
   const secs = String(Math.floor(rest / 100)).padStart(2, '0')
   return `${minutes}:${secs}.${String(rest % 100).padStart(2, '0')}`
 }
+
+/** Reads a typed position, "1:05.25" or "65.25" (seconds); null when it isn't one. */
+export function parseTimestamp(text: string): number | null {
+  const match = /^\s*(?:(\d+):)?(\d+(?:\.\d*)?|\.\d+)\s*$/.exec(text)
+  return match ? Number(match[1] ?? 0) * 60 + Number(match[2]) : null
+}
