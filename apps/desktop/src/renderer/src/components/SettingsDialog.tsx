@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import type { AudioEngine } from '../audio/engine'
 import type { Library, Theme, UpdateStatus } from '../../../shared/types'
-import { ACCENTS, type Accent } from '../lib/accents'
+import { ACCENTS, accentSwatch, type Accent } from '../lib/accents'
 import Modal from './Modal'
 import OutputPanel from './OutputPanel'
 
@@ -209,7 +209,7 @@ export default function SettingsDialog(props: Props): React.JSX.Element {
                       key={accent}
                       className="swatch"
                       title={accent}
-                      style={{ '--pad': `oklch(0.66 0.17 ${ACCENTS[accent]})` } as CSSProperties}
+                      style={{ '--pad': accentSwatch(accent) } as CSSProperties}
                     >
                       <input
                         type="radio"

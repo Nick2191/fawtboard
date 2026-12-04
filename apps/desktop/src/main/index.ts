@@ -49,7 +49,7 @@ protocol.registerSchemesAsPrivileged([
 
 /** The renderer's --bg in each theme, so the window never flashes the wrong colour while loading. */
 function windowBackground(): string {
-  return nativeTheme.shouldUseDarkColors ? '#0f1014' : '#f4f5f7'
+  return nativeTheme.shouldUseDarkColors ? '#100f1f' : '#f6f2e7'
 }
 
 let mainWindow: BrowserWindow | null = null
@@ -93,10 +93,10 @@ function createMenu(): Menu {
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    width: 940,
-    height: 700,
-    minWidth: 520,
-    minHeight: 420,
+    width: 1080,
+    height: 720,
+    minWidth: 640,
+    minHeight: 460,
     show: false,
     autoHideMenuBar: true,
     title: 'fawtboard',
