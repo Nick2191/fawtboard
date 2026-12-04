@@ -26,7 +26,7 @@ function defaultLibrary(): Library {
       monitorVolume: 1,
       broadcastVolume: 1
     },
-    settings: { theme: 'dark', accent: 'violet', addFolder: null, autoUpdate: false }
+    settings: { theme: 'dark', accent: 'volt', addFolder: null, autoUpdate: false }
   }
 }
 

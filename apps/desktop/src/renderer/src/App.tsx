@@ -1,10 +1,7 @@
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from 'react'
 import {
-  CircleArrowUp,
   FileMusic,
-  Headphones,
   Plus,
-  RadioTower,
   Search,
   SearchX,
   Settings as SettingsIcon,
@@ -14,6 +11,7 @@ import {
   X
 } from 'lucide-react'
 import { AudioEngine, type OutputName } from './audio/engine'
+import LiveStageDock from './components/LiveStageDock'
 import Logo from './components/Logo'
 import SettingsDialog, { type SettingsTab } from './components/SettingsDialog'
 import SoundEditor from './components/SoundEditor'
@@ -21,7 +19,7 @@ import SoundPad from './components/SoundPad'
 import Toasts from './components/Toasts'
 import TrimDialog from './components/TrimDialog'
 import { useToasts } from './hooks/useToasts'
-import { accentHue } from './lib/accents'
+import { accentTokens } from './lib/accents'
 import {
   AUDIO_EXTENSIONS,
   type AddResult,
@@ -198,7 +196,10 @@ function App(): React.JSX.Element {
   const accent = library?.settings.accent
   useEffect(() => {
     if (accent === undefined) return
-    document.documentElement.style.setProperty('--accent-h', String(accentHue(accent)))
+    const root = document.documentElement
+    for (const [prop, value] of Object.entries(accentTokens(accent))) {
+      root.style.setProperty(prop, value)
+    }
   }, [accent])
 
   if (!library) return <div className="app" />
@@ -274,12 +275,21 @@ function App(): React.JSX.Element {
     })
   }
 
+  const setOutputVolume = (name: OutputName, volume: number): void => {
+    void api.setAudio(name === 'monitor' ? { monitorVolume: volume } : { broadcastVolume: volume })
+  }
+
   return (
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <Logo />
-          <span>fawtboard</span>
+          <Logo size={36} />
+          <div className="brand-copy">
+            <strong>
+              fawt<em>board</em>
+            </strong>
+            <span>LIVE STAGE</span>
+          </div>
         </div>
         <label className="search">
           <Search size={15} aria-hidden />
@@ -287,7 +297,7 @@ function App(): React.JSX.Element {
             ref={searchRef}
             type="text"
             role="searchbox"
-            placeholder="Search sounds"
+            placeholder="Search sounds…"
             aria-label="Search sounds"
             spellCheck={false}
             value={query}
@@ -310,10 +320,10 @@ function App(): React.JSX.Element {
           <button
             className="btn btn-stop"
             disabled={playingCount === 0}
-            title="Stop every playing sound"
+            title="Stop every playing sound (Esc)"
             onClick={() => engine.stopAll()}
           >
-            <Square size={13} aria-hidden />
+            <Square size={12} fill="currentColor" aria-hidden />
             Stop all
             <kbd>Esc</kbd>
           </button>
@@ -322,7 +332,7 @@ function App(): React.JSX.Element {
             title="Add audio files (Ctrl/⌘+O)"
             onClick={() => void addFromPicker()}
           >
-            <Plus size={16} aria-hidden />
+            <Plus size={16} strokeWidth={2.8} aria-hidden />
             Add sounds
           </button>
           <button
@@ -346,137 +356,90 @@ function App(): React.JSX.Element {
         </p>
       )}
 
-      <main className="board">
-        {sounds.length === 0 ? (
-          <div className="empty empty-drop">
-            <span className="empty-icon">
-              <FileMusic size={28} aria-hidden />
-            </span>
-            <h2>Your board is empty</h2>
-            <p>Drop audio files anywhere in this window, or pick them from your computer.</p>
-            <button className="btn btn-primary" onClick={() => void addFromPicker()}>
-              <Plus size={16} aria-hidden />
-              Add sounds
-            </button>
-            <p className="empty-formats">{FORMATS}</p>
-          </div>
-        ) : visible.length === 0 ? (
-          <div className="empty">
-            <span className="empty-icon">
-              <SearchX size={28} aria-hidden />
-            </span>
-            <h2>No sounds match “{query.trim()}”</h2>
-            <button className="btn" onClick={() => setQuery('')}>
-              Clear search
-            </button>
-          </div>
-        ) : (
-          <div
-            className="pads"
-            onDragOver={(e) => {
-              if (!dragId) return
-              e.preventDefault()
-              e.dataTransfer.dropEffect = 'move'
-            }}
-            onDrop={(e) => {
-              if (!dragId) return
-              e.preventDefault()
-              if (dragOrder) commitOrder(dragOrder)
-              endDrag()
-            }}
-            onDragEnd={endDrag}
-          >
-            {visible.map((sound) => (
-              <SoundPad
-                key={sound.id}
-                sound={sound}
-                state={engine.state(sound.id)}
-                error={engine.errors.get(sound.id)}
-                playing={engine.isPlaying(sound.id)}
-                playCount={engine.playCount(sound.id)}
-                duration={engine.duration(sound.id)}
-                reorderable={!needle}
-                dragging={dragId === sound.id}
-                recent={recent.includes(sound.id)}
-                onPlay={() => engine.play(sound.id)}
-                onStop={() => engine.stop(sound.id)}
-                onEdit={() => setEditingId(sound.id)}
-                onMove={(delta) => moveBy(sound.id, delta)}
-                onDragStart={() => setDragId(sound.id)}
-                onDragOver={() => dragOver(sound.id)}
-              />
-            ))}
-          </div>
-        )}
-      </main>
-
-      <footer className="statusbar">
-        <span>
-          {sounds.length} {sounds.length === 1 ? 'sound' : 'sounds'}
-          {needle && ` · ${visible.length} shown`}
-          {playingCount > 0 && ` · ${playingCount} playing`}
-        </span>
-        <div className="statusbar-end">
-          <button
-            className="status-btn"
-            aria-label="Audio settings"
-            title="Where sounds are going: what you hear, then what others hear. Click to change."
-            onClick={() => setSettingsTab('audio')}
-          >
-            {OUTPUT_NAMES.map((name, i) => {
-              const Icon = name === 'monitor' ? Headphones : RadioTower
-              return (
-                <span
-                  key={name}
-                  className="status-out"
-                  data-warning={engine.outputsReady && routes[i] === 'missing'}
-                >
-                  <Icon size={13} aria-hidden />
-                  <span>{audio[name]?.label ?? 'Off'}</span>
-                </span>
-              )
-            })}
-          </button>
-          {streamDeck?.state === 'unavailable' ? (
-            <div
-              className="status status-warning"
-              title={`Stream Deck control is off: another program is using port ${streamDeck.port}. Quit it and restart fawtboard.`}
-            >
-              <i />
-              <span>Stream Deck control is off: port {streamDeck.port} is in use</span>
-            </div>
-          ) : streamDeck?.state === 'listening' ? (
-            <div
-              className={streamDeck.clients > 0 ? 'status status-ok' : 'status'}
-              title={streamDeck.clients > 0 ? 'Stream Deck connected' : 'Stream Deck not connected'}
-            >
-              <i />
-              <span>
-                {streamDeck.clients > 0 ? 'Stream Deck connected' : 'Stream Deck not connected'}
+      <div className="stage">
+        <main className="board">
+          {sounds.length === 0 ? (
+            <div className="empty empty-drop">
+              <span className="empty-icon">
+                <FileMusic size={28} aria-hidden />
               </span>
+              <h2>Your stage is empty</h2>
+              <p>Drop audio files anywhere in this window, or pick them from your computer.</p>
+              <button className="btn btn-primary" onClick={() => void addFromPicker()}>
+                <Plus size={16} strokeWidth={2.8} aria-hidden />
+                Add sounds
+              </button>
+              <p className="empty-formats">{FORMATS}</p>
             </div>
-          ) : null}
-          {(update?.state === 'ready' || update?.pluginUpdate) && (
-            <button
-              className="status-btn status-update"
-              aria-label="Updates"
-              title={
-                update.state === 'ready'
-                  ? `fawtboard ${update.available} is ready to install`
-                  : 'A Stream Deck plugin update is ready to install'
-              }
-              onClick={() => setSettingsTab('updates')}
+          ) : visible.length === 0 ? (
+            <div className="empty">
+              <span className="empty-icon">
+                <SearchX size={28} aria-hidden />
+              </span>
+              <h2>No sounds match “{query.trim()}”</h2>
+              <button className="btn" onClick={() => setQuery('')}>
+                Clear search
+              </button>
+            </div>
+          ) : (
+            <div
+              className="pads"
+              onDragOver={(e) => {
+                if (!dragId) return
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+              }}
+              onDrop={(e) => {
+                if (!dragId) return
+                e.preventDefault()
+                if (dragOrder) commitOrder(dragOrder)
+                endDrag()
+              }}
+              onDragEnd={endDrag}
             >
-              <CircleArrowUp size={14} aria-hidden />
-            </button>
+              {visible.map((sound) => (
+                <SoundPad
+                  key={sound.id}
+                  sound={sound}
+                  state={engine.state(sound.id)}
+                  error={engine.errors.get(sound.id)}
+                  playing={engine.isPlaying(sound.id)}
+                  playCount={engine.playCount(sound.id)}
+                  duration={engine.duration(sound.id)}
+                  reorderable={!needle}
+                  dragging={dragId === sound.id}
+                  recent={recent.includes(sound.id)}
+                  onPlay={() => engine.play(sound.id)}
+                  onStop={() => engine.stop(sound.id)}
+                  onEdit={() => setEditingId(sound.id)}
+                  onMove={(delta) => moveBy(sound.id, delta)}
+                  onDragStart={() => setDragId(sound.id)}
+                  onDragOver={() => dragOver(sound.id)}
+                />
+              ))}
+            </div>
           )}
-        </div>
-      </footer>
+        </main>
+
+        <LiveStageDock
+          sounds={sounds}
+          visibleCount={visible.length}
+          filtered={Boolean(needle)}
+          audio={audio}
+          engine={engine}
+          streamDeck={streamDeck}
+          update={update}
+          onStopSound={(id) => engine.stop(id)}
+          onVolume={setOutputVolume}
+          onOpenAudio={() => setSettingsTab('audio')}
+          onOpenUpdates={() => setSettingsTab('updates')}
+        />
+      </div>
 
       {fileDrag && (
         <div className="drop-overlay">
           <div className="drop-card">
-            <Upload size={28} aria-hidden />
+            <Upload size={32} aria-hidden />
             <strong>Drop to add sounds</strong>
             <span>{FORMATS}</span>
           </div>
