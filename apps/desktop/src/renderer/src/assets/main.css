@@ -1368,8 +1368,8 @@ kbd {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 12px;
-  margin-left: -6px;
+  width: 16px;
+  margin-left: -8px;
   cursor: ew-resize;
 }
 
@@ -1378,7 +1378,7 @@ kbd {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 5px;
+  left: 7px;
   width: 2px;
   background: var(--text);
 }
@@ -1393,6 +1393,15 @@ kbd {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: var(--text-dim);
+}
+
+.trim-time {
+  width: 84px;
+  height: 30px;
+  padding: 0 8px;
+  text-align: center;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .trim-actions {
