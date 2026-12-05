@@ -31,6 +31,7 @@ type Props = {
 export default function SoundPad(props: Props): React.JSX.Element {
   const { sound, state, error, playing, duration } = props
   const ModeIcon = PLAY_MODES[sound.mode].icon
+  const modeLabel = PLAY_MODES[sound.mode].label.toUpperCase()
 
   return (
     <div
@@ -72,31 +73,50 @@ export default function SoundPad(props: Props): React.JSX.Element {
             style={{ backgroundImage: `url("${soundImageUrl(sound.image)}")` }}
           />
         )}
-        <span className="pad-name">{sound.name}</span>
-        <span className="pad-meta">
-          {state === 'error' ? (
-            <>
-              <TriangleAlert size={13} aria-hidden /> Can’t play
-            </>
-          ) : state === 'loading' || duration === undefined ? (
-            <>
-              <LoaderCircle size={13} className="spin" aria-hidden /> Loading…
-            </>
-          ) : (
-            <>
-              {playing ? (
-                <span className="equalizer" aria-label="Playing">
-                  <i />
-                  <i />
-                  <i />
-                </span>
-              ) : (
-                <ModeIcon size={13} aria-label={`${PLAY_MODES[sound.mode].label} mode`} />
-              )}
-              {formatDuration(duration)}
-            </>
+
+        <span className="pad-top">
+          <span className="pad-mode-pill">
+            {state === 'error' ? (
+              <>
+                <TriangleAlert size={11} aria-hidden /> ERROR
+              </>
+            ) : state === 'loading' || duration === undefined ? (
+              <>
+                <LoaderCircle size={11} className="spin" aria-hidden /> LOAD
+              </>
+            ) : (
+              <>
+                <ModeIcon size={11} aria-hidden />
+                {modeLabel}
+              </>
+            )}
+          </span>
+          {state === 'ready' && duration !== undefined && (
+            <span className="pad-dur">{formatDuration(duration)}</span>
           )}
         </span>
+
+        <span className="pad-name">{sound.name}</span>
+
+        <span className="pad-meta">
+          {state === 'error' ? (
+            <>Can’t play</>
+          ) : state === 'loading' || duration === undefined ? (
+            <>Loading…</>
+          ) : playing ? (
+            <>
+              <span className="equalizer" aria-label="Playing">
+                <i />
+                <i />
+                <i />
+              </span>
+              LIVE
+            </>
+          ) : (
+            <>READY</>
+          )}
+        </span>
+
         {playing && duration !== undefined && (
           <span
             key={props.playCount}
@@ -105,24 +125,27 @@ export default function SoundPad(props: Props): React.JSX.Element {
           />
         )}
       </button>
-      {playing && (
+
+      <div className="pad-actions">
+        {playing && (
+          <button
+            className="pad-action pad-stop"
+            aria-label={`Stop ${sound.name}`}
+            title="Stop"
+            onClick={props.onStop}
+          >
+            <Square size={11} fill="currentColor" aria-hidden />
+          </button>
+        )}
         <button
-          className="pad-action pad-stop"
-          aria-label={`Stop ${sound.name}`}
-          title="Stop"
-          onClick={props.onStop}
+          className="pad-action pad-edit"
+          aria-label={`Edit ${sound.name}`}
+          title="Edit (right-click)"
+          onClick={props.onEdit}
         >
-          <Square size={12} aria-hidden />
+          <Ellipsis size={15} aria-hidden />
         </button>
-      )}
-      <button
-        className="pad-action pad-edit"
-        aria-label={`Edit ${sound.name}`}
-        title="Edit (right-click)"
-        onClick={props.onEdit}
-      >
-        <Ellipsis size={16} aria-hidden />
-      </button>
+      </div>
     </div>
   )
 }

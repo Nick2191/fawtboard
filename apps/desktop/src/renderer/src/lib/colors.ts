@@ -1,15 +1,18 @@
 import type { Sound } from '../../../shared/types'
 
-/** Pad colours, tuned to stay legible as both a tint and a solid on the dark background. */
+/**
+ * Pad colours in the Kinetic Arcade Pop palette: punchy enough to read as a subtle tint when idle
+ * and as a solid electric fill under dark ink when playing.
+ */
 export const PAD_COLORS = {
-  red: '#ff6b6b',
-  orange: '#ff9f4a',
-  yellow: '#f5cf4f',
-  green: '#4cd98a',
-  teal: '#2ed3c6',
-  blue: '#5aa9ff',
-  violet: '#a08fff',
-  pink: '#ff7ac3'
+  red: '#ff4769',
+  orange: '#ff9e2c',
+  yellow: '#ffe135',
+  green: '#3dff9a',
+  teal: '#38f2ff',
+  blue: '#5596ff',
+  violet: '#a87dff',
+  pink: '#ff5cc8'
 }
 
 export type PadColor = keyof typeof PAD_COLORS

@@ -18,12 +18,15 @@
     "postinstall": "install-electron && electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "electron-vite build && electron-builder --win nsis --x64",
+    "build:win:preview": "electron-vite build && electron-builder --win nsis portable --x64 --publish never",
     "build:mac": "electron-vite build && electron-builder --mac",
     "build:linux": "electron-vite build && electron-builder --linux"
   },
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
     "@fawtboard/protocol": "*",
+    "@fontsource-variable/bricolage-grotesque": "^5.3.0",
+    "@fontsource/space-mono": "^5.3.0",
     "electron-updater": "^6.8.11",
     "lucide-react": "^1.73.0",
     "ws": "^8.18.0"
