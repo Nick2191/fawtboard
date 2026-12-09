@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { LoaderCircle, Play, Square, TriangleAlert, X } from 'lucide-react'
+import { Expand, LoaderCircle, Play, Square, TriangleAlert, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { errorMessage, type AudioEngine } from '../audio/engine'
 import type { Sound } from '../../../shared/types'
 import { PAD_COLORS, padColor } from '../lib/colors'
@@ -20,11 +20,24 @@ type Props = {
 
 type Handle = 'start' | 'end'
 
-const PEAK_BUCKETS = 1000
+/** The part of the sound the waveform shows: where it starts and how long it is, in seconds. */
+type View = { from: number; span: number }
+
+/** Samples per block in the loudness summary that zoomed-out views are drawn from. */
+const BLOCK = 256
 /** Seconds within which a handle counts as sitting at the very start or end. */
 const EDGE = 0.0005
 /** How far a handle moves per pixel while Shift is held, relative to a normal drag. */
 const FINE_DRAG = 0.1
+/** The shortest stretch of sound the waveform zooms in to, in seconds. */
+const MIN_SPAN = 0.05
+/** How much one press of a zoom button zooms. */
+const ZOOM_STEP = 2
+/** Zoom per pixel of wheel travel. Trackpad pinches arrive as Ctrl+wheel with far smaller deltas. */
+const WHEEL_ZOOM = 0.003
+const PINCH_ZOOM = 0.01
+/** How close to the waveform's edge, as a share of its width, a moved handle pans the view. */
+const FOLLOW_MARGIN = 0.02
 
 /**
  * A handle being dragged. Each pointer move shifts it by the travel since `x` (client px), scaled
@@ -36,19 +49,76 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.min(Math.max(n, lo), hi)
 }
 
-/** Loudest sample of each bucket across all channels, 0–1. */
-function computePeaks(buffer: AudioBuffer): Float32Array {
-  const peaks = new Float32Array(PEAK_BUCKETS)
-  const size = Math.max(1, Math.ceil(buffer.length / PEAK_BUCKETS))
+/** Loudest sample of every BLOCK samples across all channels, 0–1. */
+function computeBlocks(buffer: AudioBuffer): Float32Array {
+  const blocks = new Float32Array(Math.ceil(buffer.length / BLOCK))
   for (let c = 0; c < buffer.numberOfChannels; c++) {
     const data = buffer.getChannelData(c)
     for (let i = 0; i < data.length; i++) {
-      const b = Math.floor(i / size)
+      const b = Math.floor(i / BLOCK)
       const v = Math.abs(data[i])
-      if (v > peaks[b]) peaks[b] = v
+      if (v > blocks[b]) blocks[b] = v
     }
   }
-  return peaks
+  return blocks
+}
+
+/** Paints the loudest sample under each pixel column of `from`–`to` (seconds) in the canvas's color. */
+function drawWave(
+  el: HTMLCanvasElement,
+  buffer: AudioBuffer,
+  blocks: Float32Array,
+  from: number,
+  to: number
+): void {
+  const ratio = window.devicePixelRatio
+  el.width = Math.round(el.clientWidth * ratio)
+  el.height = Math.round(el.clientHeight * ratio)
+  const g = el.getContext('2d')
+  if (!g) return
+  g.fillStyle = getComputedStyle(el).color
+  const rate = buffer.sampleRate
+  const perPixel = ((to - from) * rate) / el.width
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) =>
+    buffer.getChannelData(c)
+  )
+  for (let x = 0; x < el.width; x++) {
+    const first = Math.floor(from * rate + x * perPixel)
+    const last = Math.max(first + 1, Math.floor(from * rate + (x + 1) * perPixel))
+    let peak = 0
+    if (perPixel >= BLOCK) {
+      // Zoomed out, the blocks under a column are close enough and far cheaper than its samples.
+      const end = Math.min(Math.ceil(last / BLOCK), blocks.length)
+      for (let b = Math.floor(first / BLOCK); b < end; b++) peak = Math.max(peak, blocks[b])
+    } else {
+      for (const data of channels) {
+        const end = Math.min(last, data.length)
+        for (let i = first; i < end; i++) peak = Math.max(peak, Math.abs(data[i]))
+      }
+    }
+    const h = Math.max(1, peak * el.height)
+    g.fillRect(x, (el.height - h) / 2, 1, h)
+  }
+}
+
+/** A view `span` seconds long starting at `from`, slid back inside the sound if it runs past an end. */
+function placeView(from: number, span: number, duration: number): View {
+  return { from: clamp(from, 0, duration - span), span }
+}
+
+/** `view` scaled by `factor` (below 1 zooms in) around `t`, which keeps its place on screen. */
+function zoomView(view: View, t: number, factor: number, duration: number): View {
+  const span = clamp(view.span * factor, Math.min(MIN_SPAN, duration), duration)
+  return placeView(t - ((t - view.from) / view.span) * span, span, duration)
+}
+
+/** `view` panned just far enough that `t` sits clear of its edges. */
+function followView(view: View, t: number, duration: number): View {
+  const { from, span } = view
+  const margin = span * FOLLOW_MARGIN
+  if (t < from + margin) return placeView(t - margin, span, duration)
+  if (t > from + span - margin) return placeView(t + margin - span, span, duration)
+  return view
 }
 
 /** A start or end time the user can type; applied on Enter or blur, nudged with Up/Down. */
@@ -103,8 +173,13 @@ export default function TrimDialog({
   const dialog = useRef<HTMLDialogElement>(null)
   const wave = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const overviewCanvas = useRef<HTMLCanvasElement>(null)
   const skipAll = useRef(false)
   const drag = useRef<Drag | null>(null)
+  /** While the overview is dragged: how far into the view, in seconds, the pointer holds it. */
+  const pan = useRef<number | null>(null)
+  /** The handle the zoom buttons zoom around: the last one moved or focused. */
+  const anchor = useRef<Handle | null>(null)
   const stopPreviewRef = useRef<(() => void) | null>(null)
   const api = window.fawtboard
 
@@ -112,6 +187,7 @@ export default function TrimDialog({
   const [originalGone, setOriginalGone] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [range, setRange] = useState({ start: 0, end: 0 })
+  const [view, setView] = useState<View>({ from: 0, span: 0 })
   const [previewing, setPreviewing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -119,6 +195,10 @@ export default function TrimDialog({
   const duration = source?.buffer.duration ?? 0
   const min = Math.min(0.05, duration)
   const { start, end } = range
+  const { span } = view
+  const zoomed = span < duration
+  /** Where `t` sits across the waveform, as a CSS length. */
+  const x = (t: number): string => `${((t - view.from) / span) * 100}%`
 
   useEffect(() => {
     let disposed = false
@@ -130,6 +210,7 @@ export default function TrimDialog({
         const length = buffer.duration
         const savedEnd = Math.min(saved?.end ?? length, length)
         setSource({ buffer, path })
+        setView({ from: 0, span: length })
         setRange({
           start: clamp(saved?.start ?? 0, 0, savedEnd - Math.min(0.05, length)),
           end: savedEnd
@@ -155,29 +236,49 @@ export default function TrimDialog({
     []
   )
 
-  const peaks = useMemo(() => (source ? computePeaks(source.buffer) : null), [source])
+  const blocks = useMemo(() => (source ? computeBlocks(source.buffer) : null), [source])
 
   useEffect(() => {
     const el = canvas.current
-    const wrapper = wave.current
-    if (!el || !wrapper || !peaks) return
-    const draw = (): void => {
-      const ratio = window.devicePixelRatio
-      el.width = Math.round(el.clientWidth * ratio)
-      el.height = Math.round(el.clientHeight * ratio)
-      const g = el.getContext('2d')
-      if (!g) return
-      g.fillStyle = getComputedStyle(el).color
-      const barWidth = el.width / peaks.length
-      peaks.forEach((peak, i) => {
-        const h = Math.max(1, peak * el.height)
-        g.fillRect(i * barWidth, (el.height - h) / 2, Math.max(1, barWidth), h)
-      })
-    }
-    const observer = new ResizeObserver(draw)
-    observer.observe(wrapper)
+    if (!el || !source || !blocks) return
+    const observer = new ResizeObserver(() =>
+      drawWave(el, source.buffer, blocks, view.from, view.from + view.span)
+    )
+    observer.observe(el)
     return () => observer.disconnect()
-  }, [peaks])
+  }, [source, blocks, view])
+
+  useEffect(() => {
+    const el = overviewCanvas.current
+    if (!el || !source || !blocks) return
+    const observer = new ResizeObserver(() =>
+      drawWave(el, source.buffer, blocks, 0, source.buffer.duration)
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+    // The overview only exists while zoomed in.
+  }, [source, blocks, zoomed])
+
+  useEffect(() => {
+    const el = wave.current
+    if (!el || !duration) return
+    // Wheel up zooms in around the pointer; sideways or with Shift it pans. Added by hand because
+    // React's wheel listeners are passive, so they can't stop the dialog scrolling instead.
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault()
+      const rect = el.getBoundingClientRect()
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        const px = e.deltaX || e.deltaY
+        setView((v) => placeView(v.from + (px / rect.width) * v.span, v.span, duration))
+      } else {
+        const at = clamp((e.clientX - rect.left) / rect.width, 0, 1)
+        const factor = Math.exp(e.deltaY * (e.ctrlKey ? PINCH_ZOOM : WHEEL_ZOOM))
+        setView((v) => zoomView(v, v.from + at * v.span, factor, duration))
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [duration])
 
   const stopPreview = (): void => {
     const stop = stopPreviewRef.current
@@ -198,18 +299,31 @@ export default function TrimDialog({
     setPreviewing(true)
   }
 
+  /** Moves a handle, panning the view to keep it in sight. */
   const move = (handle: Handle, t: number): void => {
     stopPreview()
-    setRange((r) =>
-      handle === 'start'
-        ? { ...r, start: clamp(t, 0, r.end - min) }
-        : { ...r, end: clamp(t, r.start + min, duration) }
-    )
+    const next = handle === 'start' ? clamp(t, 0, end - min) : clamp(t, start + min, duration)
+    anchor.current = handle
+    setRange((r) => ({ ...r, [handle]: next }))
+    setView((v) => followView(v, next, duration))
   }
 
   const timeAt = (clientX: number): number => {
     const rect = wave.current!.getBoundingClientRect()
-    return clamp((clientX - rect.left) / rect.width, 0, 1) * duration
+    return view.from + clamp((clientX - rect.left) / rect.width, 0, 1) * span
+  }
+
+  /** Zooms around the anchor handle while it's in view, so it stays put; otherwise the middle. */
+  const zoomBy = (factor: number): void => {
+    const t = anchor.current === 'start' ? start : anchor.current === 'end' ? end : null
+    setView((v) =>
+      zoomView(
+        v,
+        t !== null && t >= v.from && t <= v.from + v.span ? t : v.from + v.span / 2,
+        factor,
+        duration
+      )
+    )
   }
 
   const save = async (): Promise<void> => {
@@ -248,7 +362,10 @@ export default function TrimDialog({
         aria-valuemax={duration}
         aria-valuenow={value}
         aria-valuetext={formatTimestamp(value)}
-        style={{ left: `${(value / duration) * 100}%` }}
+        style={{ left: x(value) }}
+        onFocus={() => {
+          anchor.current = which
+        }}
         onKeyDown={(e) => {
           const step = e.shiftKey ? 0.1 : 0.01
           const next =
@@ -326,7 +443,9 @@ export default function TrimDialog({
                 // The moved handle takes focus so the arrow keys fine-tune it next. preventDefault
                 // keeps the press from moving focus elsewhere afterwards.
                 e.preventDefault()
-                e.currentTarget.querySelector<HTMLElement>(`[data-handle="${which}"]`)?.focus()
+                e.currentTarget
+                  .querySelector<HTMLElement>(`[data-handle="${which}"]`)
+                  ?.focus({ preventScroll: true })
                 e.currentTarget.setPointerCapture(e.pointerId)
                 drag.current = { handle: which, x: e.clientX, t }
               }}
@@ -334,8 +453,7 @@ export default function TrimDialog({
                 const d = drag.current
                 if (!d) return
                 const width = e.currentTarget.getBoundingClientRect().width
-                const t =
-                  d.t + ((e.clientX - d.x) / width) * duration * (e.shiftKey ? FINE_DRAG : 1)
+                const t = d.t + ((e.clientX - d.x) / width) * span * (e.shiftKey ? FINE_DRAG : 1)
                 drag.current = { ...d, x: e.clientX, t }
                 move(d.handle, t)
               }}
@@ -351,11 +469,11 @@ export default function TrimDialog({
                   <canvas ref={canvas} aria-hidden />
                   <div
                     className="trim-shade"
-                    style={{ left: 0, width: `${(start / duration) * 100}%` }}
+                    style={{ left: 0, width: x(clamp(start, view.from, view.from + span)) }}
                   />
                   <div
                     className="trim-shade"
-                    style={{ left: `${(end / duration) * 100}%`, right: 0 }}
+                    style={{ left: x(clamp(end, view.from, view.from + span)), right: 0 }}
                   />
                   {handle('start')}
                   {handle('end')}
@@ -366,6 +484,87 @@ export default function TrimDialog({
                 </div>
               )}
             </div>
+            {source && (
+              <div className="trim-zoom">
+                {zoomed ? (
+                  // The whole sound, with a window over the part shown above. Drag the window to
+                  // pan; pressing elsewhere centers it there first.
+                  <div
+                    className="trim-overview"
+                    aria-hidden
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      const t = ((e.clientX - rect.left) / rect.width) * duration
+                      const grab =
+                        t >= view.from && t <= view.from + span ? t - view.from : span / 2
+                      setView(placeView(t - grab, span, duration))
+                      e.currentTarget.setPointerCapture(e.pointerId)
+                      pan.current = grab
+                    }}
+                    onPointerMove={(e) => {
+                      const grab = pan.current
+                      if (grab === null) return
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      const t = ((e.clientX - rect.left) / rect.width) * duration
+                      setView((v) => placeView(t - grab, v.span, duration))
+                    }}
+                    onPointerUp={() => {
+                      pan.current = null
+                    }}
+                    onPointerCancel={() => {
+                      pan.current = null
+                    }}
+                  >
+                    <canvas ref={overviewCanvas} />
+                    <div
+                      className="trim-shade"
+                      style={{ left: 0, width: `${(start / duration) * 100}%` }}
+                    />
+                    <div
+                      className="trim-shade"
+                      style={{ left: `${(end / duration) * 100}%`, right: 0 }}
+                    />
+                    <div
+                      className="trim-window"
+                      style={{
+                        left: `${(view.from / duration) * 100}%`,
+                        width: `${(span / duration) * 100}%`
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <span className="field-hint">Scroll over the waveform to zoom in.</span>
+                )}
+                <button
+                  className="icon-btn"
+                  aria-label="Zoom out"
+                  title="Zoom out"
+                  disabled={!zoomed}
+                  onClick={() => zoomBy(ZOOM_STEP)}
+                >
+                  <ZoomOut size={16} aria-hidden />
+                </button>
+                <button
+                  className="icon-btn"
+                  aria-label="Zoom in"
+                  title="Zoom in"
+                  disabled={span <= Math.min(MIN_SPAN, duration)}
+                  onClick={() => zoomBy(1 / ZOOM_STEP)}
+                >
+                  <ZoomIn size={16} aria-hidden />
+                </button>
+                <button
+                  className="icon-btn"
+                  aria-label="Show the whole sound"
+                  title="Show the whole sound"
+                  disabled={!zoomed}
+                  onClick={() => setView({ from: 0, span: duration })}
+                >
+                  <Expand size={16} aria-hidden />
+                </button>
+              </div>
+            )}
             {source && (
               <div className="field-row">
                 <TimeField label="Start time" value={start} onChange={(t) => move('start', t)} />

@@ -308,9 +308,13 @@ kbd {
     color 100ms;
 }
 
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   color: var(--text);
   background: var(--overlay);
+}
+
+.icon-btn:disabled {
+  opacity: 0.42;
 }
 
 .input,
@@ -1881,7 +1885,8 @@ kbd {
   background: var(--inset);
   border: 2px solid var(--border-strong);
   border-radius: var(--radius-m);
-  overflow: hidden;
+  /* clip, not hidden: focusing a handle panned out of view mustn't scroll it back in. */
+  overflow: clip;
   touch-action: none;
   cursor: ew-resize;
 }
@@ -1936,6 +1941,46 @@ kbd {
 .trim-handle:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+.trim-zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.trim-zoom .field-hint {
+  flex: 1;
+}
+
+.trim-overview {
+  position: relative;
+  flex: 1;
+  height: 28px;
+  margin-right: 6px;
+  background: var(--inset);
+  border: 2px solid var(--border);
+  border-radius: var(--radius-s);
+  overflow: clip;
+  touch-action: none;
+  cursor: grab;
+}
+
+.trim-overview canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--text-faint);
+}
+
+.trim-window {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 4px;
+  background: color-mix(in srgb, var(--accent-bg) 16%, transparent);
+  box-shadow: inset 0 0 0 2px var(--accent-bg);
+  pointer-events: none;
 }
 
 .trim-readout {
