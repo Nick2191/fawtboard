@@ -17,7 +17,8 @@ import { pathToFileURL } from 'url'
 import { existsSync, writeFileSync } from 'fs'
 import { readFile } from 'fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import icon from '../../resources/icon.png?asset'
+import icon from '../../resources/icon.png?asset&asarUnpack'
+import winIcon from '../../resources/icon.ico?asset&asarUnpack'
 import { SoundImages } from './images'
 import { LibraryStore } from './library'
 import { TrimmedSounds } from './trims'
@@ -51,6 +52,8 @@ protocol.registerSchemesAsPrivileged([
 function windowBackground(): string {
   return nativeTheme.shouldUseDarkColors ? '#100f1f' : '#f6f2e7'
 }
+
+const windowIcon = process.platform === 'win32' ? winIcon : icon
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -101,7 +104,7 @@ function createWindow(): BrowserWindow {
     autoHideMenuBar: true,
     title: 'fawtboard',
     backgroundColor: windowBackground(),
-    ...(process.platform === 'linux' ? { icon } : {}),
+    ...(process.platform !== 'darwin' ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -136,7 +139,7 @@ function createWindow(): BrowserWindow {
 }
 
 function createTray(updater: Updater): void {
-  tray = new Tray(icon)
+  tray = new Tray(windowIcon)
   tray.setToolTip('fawtboard')
   const buildMenu = ({ state, available, pluginUpdate }: UpdateStatus): Menu =>
     Menu.buildFromTemplate([
