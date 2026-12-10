@@ -22,14 +22,14 @@
 		{
 			"Name": "Stop All Sounds",
 			"UUID": "com.nick2191.fawtboard.stop-all",
-			"Icon": "imgs/actions/sound/icon",
+			"Icon": "imgs/actions/stop-all/icon",
 			"Tooltip": "Stops every fawtboard sound that is playing.",
 			"Controllers": [
 				"Keypad"
 			],
 			"States": [
 				{
-					"Image": "imgs/actions/sound/key",
+					"Image": "imgs/actions/stop-all/key",
 					"TitleAlignment": "bottom"
 				}
 			]
