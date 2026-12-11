@@ -66,6 +66,10 @@ class AudioOutput {
     return this.active.size
   }
 
+  get activeIds(): string[] {
+    return [...this.active.keys()]
+  }
+
   start(id: string, volume: number): void {
     const buffer = this.buffers.get(id)
     if (!buffer) return
@@ -184,6 +188,7 @@ export class AudioEngine extends EventTarget {
   /** File each sound was last loaded from, to notice when a sound is pointed at another file. */
   private readonly loadedFrom = new Map<string, string>()
   private readonly playCounts = new Map<string, number>()
+  private lastRandomId: string | null = null
 
   constructor() {
     super()
@@ -213,8 +218,10 @@ export class AudioEngine extends EventTarget {
   async sync(library: Library): Promise<void> {
     this.library = library
     this.sounds = new Map(library.sounds.map((s) => [s.id, s]))
-    this.monitor.master.gain.value = library.audio.monitorVolume
-    this.broadcast.master.gain.value = library.audio.broadcastVolume
+    this.monitor.master.gain.value = library.audio.monitorMuted ? 0 : library.audio.monitorVolume
+    this.broadcast.master.gain.value = library.audio.broadcastMuted
+      ? 0
+      : library.audio.broadcastVolume
 
     for (const [id, filePath] of [...this.loadedFrom]) {
       const sound = this.sounds.get(id)
@@ -333,12 +340,22 @@ export class AudioEngine extends EventTarget {
     return this.monitor.playingCount
   }
 
+  /** Ids of all distinct sounds currently playing on either output. */
+  playingIds(): string[] {
+    const ids = new Set<string>()
+    for (const o of this.both) {
+      for (const id of o.activeIds) ids.add(id)
+    }
+    return [...ids]
+  }
+
   /** Returns false when there is nothing playable under `id`: removed, still loading, or broken. */
   play(id: string): boolean {
     const sound = this.sounds.get(id)
     if (!sound || this.state(id) !== 'ready') return false
     switch (sound.mode) {
       case 'restart':
+      case 'hold':
         this.both.forEach((o) => o.stop(id))
         break
       case 'toggle':
@@ -355,6 +372,21 @@ export class AudioEngine extends EventTarget {
     this.playCounts.set(id, this.playCount(id) + 1)
     this.changed()
     return true
+  }
+
+  /** Stops a sound on key or pointer release when its play mode is `hold`. */
+  release(id: string): void {
+    if (this.sounds.get(id)?.mode === 'hold') this.stop(id)
+  }
+
+  /** Plays a random ready sound, avoiding the previous random pick when more than one is ready. */
+  playRandom(): boolean {
+    const ready = [...this.sounds.keys()].filter((id) => this.state(id) === 'ready')
+    if (ready.length === 0) return false
+    const pool = ready.length > 1 ? ready.filter((id) => id !== this.lastRandomId) : ready
+    const chosen = pool[Math.floor(Math.random() * pool.length)]
+    this.lastRandomId = chosen
+    return this.play(chosen)
   }
 
   stop(id: string): void {

@@ -185,14 +185,17 @@ async function readSoundFile(filePath: string): Promise<ArrayBuffer> {
 }
 
 /**
- * Plays a sound in the renderer's engine and resolves with whether it could: false when the
- * sound is gone, its file is missing or undecodable, or the renderer doesn't answer.
+ * Plays a sound (or a random sound) in the renderer's engine and resolves with whether it could:
+ * false when the sound is gone, its file is missing or undecodable, or the renderer doesn't answer.
  */
-function createPlayer(win: BrowserWindow): (soundId: string) => Promise<boolean> {
+function createPlayer(win: BrowserWindow): {
+  play(soundId: string): Promise<boolean>
+  playRandom(): Promise<boolean>
+} {
   let nextRequest = 0
   const pending = new Map<number, (ok: boolean) => void>()
   ipcMain.on('engine:played', (_e, requestId: number, ok: boolean) => pending.get(requestId)?.(ok))
-  return (soundId) => {
+  const invoke = (dispatch: (requestId: number) => void): Promise<boolean> => {
     const { promise, resolve } = Promise.withResolvers<boolean>()
     const requestId = nextRequest++
     const settle = (ok: boolean): void => {
@@ -202,8 +205,13 @@ function createPlayer(win: BrowserWindow): (soundId: string) => Promise<boolean>
     }
     const timer = setTimeout(() => settle(false), 1000)
     pending.set(requestId, settle)
-    win.webContents.send('engine:play', soundId, requestId)
+    dispatch(requestId)
     return promise
+  }
+  return {
+    play: (soundId) =>
+      invoke((requestId) => win.webContents.send('engine:play', soundId, requestId)),
+    playRandom: () => invoke((requestId) => win.webContents.send('engine:playRandom', requestId))
   }
 }
 
@@ -351,8 +359,11 @@ if (!app.requestSingleInstanceLock()) {
     })
     const updater = new Updater(store, icon, showWindow)
     updater.on('changed', (status) => win.webContents.send('update:status', status))
-    const streamDeckStatus = startWsServer(store, {
-      play: createPlayer(win),
+    const player = createPlayer(win)
+    const wsServer = startWsServer(store, {
+      play: player.play,
+      release: (soundId) => win.webContents.send('engine:release', soundId),
+      playRandom: player.playRandom,
       stopAll: () => win.webContents.send('engine:stopAll'),
       readImage: async (soundId) => {
         const image = store.findSound(soundId)?.image
@@ -361,7 +372,10 @@ if (!app.requestSingleInstanceLock()) {
       onStatus: (status) => win.webContents.send('streamDeck:status', status),
       onPluginVersion: (version) => updater.setPluginVersion(version)
     })
-    registerIpc(store, images, trims, streamDeckStatus, updater)
+    ipcMain.on('engine:playback', (_e, playingIds: string[]) => {
+      if (Array.isArray(playingIds)) wsServer.setPlaying(playingIds)
+    })
+    registerIpc(store, images, trims, wsServer.status, updater)
     createTray(updater)
 
     app.on('activate', showWindow)

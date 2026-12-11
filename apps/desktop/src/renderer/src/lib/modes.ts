@@ -1,4 +1,4 @@
-import { Layers, RotateCcw, ToggleRight, type LucideIcon } from 'lucide-react'
+import { Hand, Layers, RotateCcw, ToggleRight, type LucideIcon } from 'lucide-react'
 import type { PlayMode } from '../../../shared/types'
 
 export const PLAY_MODES: Record<PlayMode, { label: string; hint: string; icon: LucideIcon }> = {
@@ -16,5 +16,10 @@ export const PLAY_MODES: Record<PlayMode, { label: string; hint: string; icon: L
     label: 'Toggle',
     hint: 'The second press stops the sound.',
     icon: ToggleRight
+  },
+  hold: {
+    label: 'Hold',
+    hint: 'Plays while held; stops when released.',
+    icon: Hand
   }
 }

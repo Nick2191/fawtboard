@@ -1,11 +1,21 @@
 import { WebSocket, WebSocketServer } from 'ws'
-import type { AppToPlugin, PluginToApp, SoundSummary } from '@fawtboard/protocol'
+import type {
+  AppToPlugin,
+  AudioState,
+  BusName,
+  PluginToApp,
+  SoundSummary
+} from '@fawtboard/protocol'
 import type { Library, StreamDeckStatus } from '../shared/types'
 import type { LibraryStore } from './library'
 
 // The Stream Deck plugin dials this port. FAWTBOARD_PORT lets a development copy run beside an
 // installed one; the plugin itself always uses the default.
 const FAWTBOARD_PORT = Number(process.env['FAWTBOARD_PORT']) || 39217
+
+function isBusName(value: unknown): value is BusName {
+  return value === 'monitor' || value === 'broadcast'
+}
 
 function summarize(library: Library): SoundSummary[] {
   return library.sounds.map(({ id, name, image }) => ({
@@ -15,13 +25,41 @@ function summarize(library: Library): SoundSummary[] {
   }))
 }
 
+function summarizeAudio(library: Library): AudioState {
+  const { monitor, broadcast, monitorVolume, broadcastVolume, monitorMuted, broadcastMuted } =
+    library.audio
+  return {
+    monitor: {
+      volume: monitorVolume,
+      muted: monitorMuted,
+      enabled: monitor !== null,
+      label: monitor?.label ?? 'Off'
+    },
+    broadcast: {
+      volume: broadcastVolume,
+      muted: broadcastMuted,
+      enabled: broadcast !== null,
+      label: broadcast?.label ?? 'Off'
+    }
+  }
+}
+
 function send(ws: WebSocket, msg: AppToPlugin): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+}
+
+function broadcast(wss: WebSocketServer, payload: string): void {
+  for (const client of wss.clients) {
+    if (client.readyState === WebSocket.OPEN) client.send(payload)
+  }
 }
 
 type Handlers = {
   /** Resolves false when the sound is gone or can't be played. */
   play(soundId: string): Promise<boolean>
+  release(soundId: string): void
+  /** Resolves false when no sounds are ready to play. */
+  playRandom(): Promise<boolean>
   stopAll(): void
   /** A sound's image as a PNG data URL, or null when it has none. */
   readImage(soundId: string): Promise<string | null>
@@ -30,8 +68,13 @@ type Handlers = {
   onPluginVersion(version: string | null): void
 }
 
-/** Starts the plugin-facing server and returns a getter for its current status. */
-export function startWsServer(store: LibraryStore, handlers: Handlers): () => StreamDeckStatus {
+export type WsServerHandle = {
+  status(): StreamDeckStatus
+  setPlaying(playingIds: string[]): void
+}
+
+/** Starts the plugin-facing server and returns controls for status and live playback state. */
+export function startWsServer(store: LibraryStore, handlers: Handlers): WsServerHandle {
   // Browsers always send an Origin header; the Stream Deck plugin (Node) does not.
   // Rejecting any Origin keeps web pages from triggering sounds.
   const wss = new WebSocketServer({
@@ -41,6 +84,7 @@ export function startWsServer(store: LibraryStore, handlers: Handlers): () => St
   })
 
   let state: StreamDeckStatus['state'] = 'starting'
+  let currentPlayingIds: string[] = []
   const status = (): StreamDeckStatus => ({
     state,
     clients: wss.clients.size,
@@ -65,6 +109,9 @@ export function startWsServer(store: LibraryStore, handlers: Handlers): () => St
     report()
     // The plugin dials `/?version=<its manifest Version>`; see @fawtboard/protocol.
     handlers.onPluginVersion(new URL(req.url ?? '/', 'ws://localhost').searchParams.get('version'))
+    // Sync live playback and audio bus state immediately so keys and dials update on connect.
+    send(ws, { type: 'playbackChanged', playingIds: currentPlayingIds })
+    send(ws, { type: 'audioChanged', audio: summarizeAudio(store.get()) })
     ws.on('close', report)
     ws.on('message', (data) => {
       let msg: PluginToApp
@@ -85,6 +132,17 @@ export function startWsServer(store: LibraryStore, handlers: Handlers): () => St
           })
           break
         }
+        case 'release': {
+          if (typeof msg.soundId === 'string') handlers.release(msg.soundId)
+          break
+        }
+        case 'playRandom': {
+          const { requestId } = msg
+          void handlers.playRandom().then((ok) => {
+            if (typeof requestId === 'string') send(ws, { type: 'playResult', requestId, ok })
+          })
+          break
+        }
         case 'stopAll':
           handlers.stopAll()
           break
@@ -96,21 +154,57 @@ export function startWsServer(store: LibraryStore, handlers: Handlers): () => St
             .then((image) => send(ws, { type: 'image', requestId, image }))
           break
         }
+        case 'toggleMute':
+          if (isBusName(msg.bus)) store.toggleMute(msg.bus)
+          break
+        case 'adjustVolume':
+          if (isBusName(msg.bus) && typeof msg.delta === 'number' && Number.isFinite(msg.delta)) {
+            store.adjustVolume(msg.bus, msg.delta)
+          }
+          break
+        case 'setVolume':
+          if (isBusName(msg.bus) && typeof msg.volume === 'number' && Number.isFinite(msg.volume)) {
+            store.setVolume(msg.bus, msg.volume)
+          }
+          break
       }
     })
   })
 
-  // Most library changes (a volume drag, a setting) leave what the plugin sees untouched.
-  let lastPayload = ''
+  // Most library changes leave one of these payloads untouched, so dedupe each separately.
+  let lastSoundsPayload = ''
+  let lastAudioPayload = ''
   store.on('changed', (library) => {
-    const push: AppToPlugin = { type: 'soundsChanged', sounds: summarize(library) }
-    const payload = JSON.stringify(push)
-    if (payload === lastPayload) return
-    lastPayload = payload
-    for (const client of wss.clients) {
-      if (client.readyState === WebSocket.OPEN) client.send(payload)
+    const soundsPayload = JSON.stringify({
+      type: 'soundsChanged',
+      sounds: summarize(library)
+    } satisfies AppToPlugin)
+    if (soundsPayload !== lastSoundsPayload) {
+      lastSoundsPayload = soundsPayload
+      broadcast(wss, soundsPayload)
+    }
+
+    const audioPayload = JSON.stringify({
+      type: 'audioChanged',
+      audio: summarizeAudio(library)
+    } satisfies AppToPlugin)
+    if (audioPayload !== lastAudioPayload) {
+      lastAudioPayload = audioPayload
+      broadcast(wss, audioPayload)
     }
   })
 
-  return status
+  let lastPlaybackPayload = ''
+  const setPlaying = (playingIds: string[]): void => {
+    currentPlayingIds = playingIds
+    const payload = JSON.stringify({
+      type: 'playbackChanged',
+      playingIds
+    } satisfies AppToPlugin)
+    if (payload === lastPlaybackPayload) return
+    lastPlaybackPayload = payload
+    broadcast(wss, payload)
+  }
+
+  return { status, setPlaying }
 }

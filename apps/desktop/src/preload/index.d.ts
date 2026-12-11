@@ -46,7 +46,11 @@ export interface FawtboardApi {
   onLibraryChanged(cb: (library: Library) => void): () => void
   /** `cb` returns whether the sound could be played. */
   onPlay(cb: (id: string) => boolean): () => void
+  onRelease(cb: (id: string) => void): () => void
+  /** `cb` returns whether a sound could be played. */
+  onPlayRandom(cb: () => boolean): () => void
   onStopAll(cb: () => void): () => void
+  reportPlayback(playingIds: string[]): void
   onStreamDeckStatus(cb: (status: StreamDeckStatus) => void): () => void
   onUpdateStatus(cb: (status: UpdateStatus) => void): () => void
 }

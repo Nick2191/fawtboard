@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import {
   CircleArrowUp,
   Headphones,
@@ -23,6 +23,7 @@ type Props = {
   update: UpdateStatus | null
   onStopSound(id: string): void
   onVolume(name: OutputName, volume: number): void
+  onToggleMute(name: OutputName): void
   onOpenAudio(): void
   onOpenUpdates(): void
 }
@@ -34,8 +35,10 @@ type BusTileProps = {
   outputsReady: boolean
   deviceLabel: string | undefined
   volume: number
+  muted: boolean
   accentVar: string
   onVolume(volume: number): void
+  onToggleMute(): void
   onOpenAudio(): void
 }
 
@@ -46,22 +49,19 @@ function BusTile({
   outputsReady,
   deviceLabel,
   volume,
+  muted: busMuted,
   accentVar,
   onVolume,
+  onToggleMute,
   onOpenAudio
 }: BusTileProps): React.JSX.Element {
   const [draggingValue, setDraggingValue] = useState<number | null>(null)
-  const lastAudible = useRef(volume > 0 ? volume : 1)
   const displayVolume = draggingValue ?? volume
-
-  useEffect(() => {
-    if (volume > 0) lastAudible.current = volume
-  }, [volume])
 
   const missing = outputsReady && route.kind === 'missing'
   const off = route.kind === 'off'
   const unavailable = off || missing
-  const muted = !unavailable && displayVolume === 0
+  const muted = !unavailable && (busMuted || displayVolume === 0)
   const percent = Math.round(displayVolume * 100)
   const Icon = name === 'monitor' ? Headphones : RadioTower
 
@@ -71,8 +71,7 @@ function BusTile({
       return
     }
     setDraggingValue(null)
-    if (displayVolume === 0) onVolume(lastAudible.current || 1)
-    else onVolume(0)
+    onToggleMute()
   }
 
   return (
@@ -129,7 +128,6 @@ function BusTile({
         style={{ '--value': displayVolume } as CSSProperties}
         onChange={(e) => {
           const next = e.target.valueAsNumber
-          if (next > 0) lastAudible.current = next
           setDraggingValue(next)
           onVolume(next)
         }}
@@ -158,6 +156,7 @@ export default function LiveStageDock({
   update,
   onStopSound,
   onVolume,
+  onToggleMute,
   onOpenAudio,
   onOpenUpdates
 }: Props): React.JSX.Element {
@@ -233,8 +232,10 @@ export default function LiveStageDock({
             outputsReady={engine.outputsReady}
             deviceLabel={audio.monitor?.label}
             volume={audio.monitorVolume}
+            muted={audio.monitorMuted}
             accentVar="var(--cyan)"
             onVolume={(v) => onVolume('monitor', v)}
+            onToggleMute={() => onToggleMute('monitor')}
             onOpenAudio={onOpenAudio}
           />
           <BusTile
@@ -244,8 +245,10 @@ export default function LiveStageDock({
             outputsReady={engine.outputsReady}
             deviceLabel={audio.broadcast?.label}
             volume={audio.broadcastVolume}
+            muted={audio.broadcastMuted}
             accentVar="var(--coral)"
             onVolume={(v) => onVolume('broadcast', v)}
+            onToggleMute={() => onToggleMute('broadcast')}
             onOpenAudio={onOpenAudio}
           />
         </div>

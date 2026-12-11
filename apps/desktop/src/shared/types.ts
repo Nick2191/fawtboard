@@ -3,7 +3,7 @@ export const AUDIO_EXTENSIONS = ['mp3', 'wav', 'flac', 'ogg', 'm4a']
 /** URL scheme the renderer loads sound images from: `fawtboard-image://sound/<Sound.image>`. */
 export const IMAGE_SCHEME = 'fawtboard-image'
 
-export type PlayMode = 'restart' | 'overlap' | 'toggle'
+export type PlayMode = 'restart' | 'overlap' | 'toggle' | 'hold'
 
 export type Sound = {
   id: string
@@ -41,6 +41,8 @@ export type AudioConfig = {
   broadcast: DeviceRef
   monitorVolume: number
   broadcastVolume: number
+  monitorMuted: boolean
+  broadcastMuted: boolean
 }
 
 export const THEMES = ['system', 'light', 'dark'] as const
