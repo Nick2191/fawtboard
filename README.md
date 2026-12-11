@@ -7,7 +7,7 @@ A soundboard for Windows with a Stream Deck plugin. Every sound plays to two out
 | Path                     | What it is                                                     |
 | ------------------------ | -------------------------------------------------------------- |
 | `apps/desktop`           | The Electron app: the board, the audio engine, the tray icon   |
-| `apps/streamdeck-plugin` | The Stream Deck plugin: **Play Sound** and **Stop All Sounds** |
+| `apps/streamdeck-plugin` | The Stream Deck plugin: **Play Sound**, **Play Random Sound**, **Stop All Sounds**, **Mute Output**, and **Output Volume** |
 | `packages/protocol`      | Messages the plugin and the app exchange over WebSocket        |
 
 ## Install

@@ -107,7 +107,12 @@ export default function SettingsDialog(props: Props): React.JSX.Element {
                   icon={Headphones}
                   volume={audio.monitorVolume}
                   onDevice={(monitor) => void api.setAudio({ monitor })}
-                  onVolume={(monitorVolume) => void api.setAudio({ monitorVolume })}
+                  onVolume={(monitorVolume) =>
+                    void api.setAudio({
+                      monitorVolume,
+                      ...(monitorVolume > 0 ? { monitorMuted: false } : {})
+                    })
+                  }
                 />
                 <OutputPanel
                   engine={engine}
@@ -117,7 +122,12 @@ export default function SettingsDialog(props: Props): React.JSX.Element {
                   icon={RadioTower}
                   volume={audio.broadcastVolume}
                   onDevice={(broadcast) => void api.setAudio({ broadcast })}
-                  onVolume={(broadcastVolume) => void api.setAudio({ broadcastVolume })}
+                  onVolume={(broadcastVolume) =>
+                    void api.setAudio({
+                      broadcastVolume,
+                      ...(broadcastVolume > 0 ? { broadcastMuted: false } : {})
+                    })
+                  }
                 />
               </div>
             </div>

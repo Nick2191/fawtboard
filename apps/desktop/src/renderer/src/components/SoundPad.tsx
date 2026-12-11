@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useEffect, useEffectEvent, useRef, type CSSProperties } from 'react'
 import { Ellipsis, LoaderCircle, Square, TriangleAlert } from 'lucide-react'
 import type { SoundState } from '../audio/engine'
 import type { Sound } from '../../../shared/types'
@@ -21,6 +21,7 @@ type Props = {
   /** Just added: flashes once so it stands out on a full board. */
   recent: boolean
   onPlay(): void
+  onRelease(): void
   onStop(): void
   onEdit(): void
   onMove(delta: -1 | 1): void
@@ -32,6 +33,25 @@ export default function SoundPad(props: Props): React.JSX.Element {
   const { sound, state, error, playing, duration } = props
   const ModeIcon = PLAY_MODES[sound.mode].icon
   const modeLabel = PLAY_MODES[sound.mode].label.toUpperCase()
+  const holdMode = sound.mode === 'hold' && state === 'ready'
+  const heldRef = useRef(false)
+  const releaseHold = (): void => {
+    if (!heldRef.current) return
+    heldRef.current = false
+    props.onRelease()
+  }
+  const onWindowRelease = useEffectEvent(() => releaseHold())
+
+  useEffect(() => {
+    const end = (): void => onWindowRelease()
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    return () => {
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      onWindowRelease()
+    }
+  }, [])
 
   return (
     <div
@@ -45,6 +65,7 @@ export default function SoundPad(props: Props): React.JSX.Element {
       style={{ '--pad': PAD_COLORS[padColor(sound)] } as CSSProperties}
       draggable={props.reorderable}
       onDragStart={(e) => {
+        releaseHold()
         e.dataTransfer.effectAllowed = 'move'
         e.dataTransfer.setData('application/x-fawtboard-sound', sound.id)
         props.onDragStart()
@@ -59,12 +80,29 @@ export default function SoundPad(props: Props): React.JSX.Element {
         className="pad-trigger"
         title={error ?? sound.name}
         // A broken pad can't play, so pressing it goes straight to where it can be fixed.
-        onClick={state === 'error' ? props.onEdit : props.onPlay}
+        onClick={state === 'error' ? props.onEdit : holdMode ? undefined : props.onPlay}
+        onPointerDown={(e) => {
+          if (!holdMode || e.button !== 0) return
+          heldRef.current = true
+          props.onPlay()
+        }}
+        onBlur={releaseHold}
         onKeyDown={(e) => {
+          if (holdMode && (e.key === ' ' || e.key === 'Enter')) {
+            e.preventDefault()
+            if (!e.repeat && !heldRef.current) {
+              heldRef.current = true
+              props.onPlay()
+            }
+            return
+          }
           if (!props.reorderable || !e.altKey) return
           if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
           e.preventDefault()
           props.onMove(e.key === 'ArrowLeft' ? -1 : 1)
+        }}
+        onKeyUp={(e) => {
+          if (holdMode && (e.key === ' ' || e.key === 'Enter')) releaseHold()
         }}
       >
         {sound.image && (

@@ -78,17 +78,29 @@ function App(): React.JSX.Element {
     void api.getUpdateStatus().then((status) => {
       if (!disposed) setUpdate(status)
     })
-    engine.addEventListener('change', rerender)
+    let lastPlaying = ''
+    const onEngineChange = (): void => {
+      rerender()
+      const ids = engine.playingIds()
+      const key = ids.join(',')
+      if (key !== lastPlaying) {
+        lastPlaying = key
+        api.reportPlayback(ids)
+      }
+    }
+    engine.addEventListener('change', onEngineChange)
     const unsubscribers = [
       api.onLibraryChanged(apply),
       api.onPlay((id) => engine.play(id)),
+      api.onRelease((id) => engine.release(id)),
+      api.onPlayRandom(() => engine.playRandom()),
       api.onStopAll(() => engine.stopAll()),
       api.onStreamDeckStatus(setStreamDeck),
       api.onUpdateStatus(setUpdate)
     ]
     return () => {
       disposed = true
-      engine.removeEventListener('change', rerender)
+      engine.removeEventListener('change', onEngineChange)
       unsubscribers.forEach((off) => off())
     }
   }, [api])
@@ -276,7 +288,27 @@ function App(): React.JSX.Element {
   }
 
   const setOutputVolume = (name: OutputName, volume: number): void => {
-    void api.setAudio(name === 'monitor' ? { monitorVolume: volume } : { broadcastVolume: volume })
+    void api.setAudio(
+      name === 'monitor'
+        ? { monitorVolume: volume, ...(volume > 0 ? { monitorMuted: false } : {}) }
+        : { broadcastVolume: volume, ...(volume > 0 ? { broadcastMuted: false } : {}) }
+    )
+  }
+
+  const toggleOutputMute = (name: OutputName): void => {
+    if (name === 'monitor') {
+      const nextMuted = !audio.monitorMuted
+      void api.setAudio({
+        monitorMuted: nextMuted,
+        ...(!nextMuted && audio.monitorVolume === 0 ? { monitorVolume: 1 } : {})
+      })
+    } else {
+      const nextMuted = !audio.broadcastMuted
+      void api.setAudio({
+        broadcastMuted: nextMuted,
+        ...(!nextMuted && audio.broadcastVolume === 0 ? { broadcastVolume: 1 } : {})
+      })
+    }
   }
 
   return (
@@ -410,6 +442,7 @@ function App(): React.JSX.Element {
                   dragging={dragId === sound.id}
                   recent={recent.includes(sound.id)}
                   onPlay={() => engine.play(sound.id)}
+                  onRelease={() => engine.release(sound.id)}
                   onStop={() => engine.stop(sound.id)}
                   onEdit={() => setEditingId(sound.id)}
                   onMove={(delta) => moveBy(sound.id, delta)}
@@ -431,6 +464,7 @@ function App(): React.JSX.Element {
           update={update}
           onStopSound={(id) => engine.stop(id)}
           onVolume={setOutputVolume}
+          onToggleMute={toggleOutputMute}
           onOpenAudio={() => setSettingsTab('audio')}
           onOpenUpdates={() => setSettingsTab('updates')}
         />

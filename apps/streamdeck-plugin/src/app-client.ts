@@ -2,19 +2,35 @@ import streamDeck from "@elgato/streamdeck";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import WebSocket from "ws";
-import type { AppToPlugin, PluginToApp, SoundSummary } from "@fawtboard/protocol";
+import type {
+	AppToPlugin,
+	AudioState,
+	BusName,
+	PluginToApp,
+	SoundSummary,
+} from "@fawtboard/protocol";
 
 const FAWTBOARD_PORT = 39217;
 const RECONNECT_MS = 2000;
 const REQUEST_TIMEOUT_MS = 2000;
 
+type AppClientEvents = {
+	soundsChanged: [SoundSummary[]];
+	playbackChanged: [ReadonlySet<string>];
+	audioChanged: [AudioState | null];
+};
+
 /** Connection to the fawtboard desktop app; reconnects forever while the plugin runs. */
-class AppClient extends EventEmitter<{ soundsChanged: [SoundSummary[]] }> {
+class AppClient extends EventEmitter<AppClientEvents> {
 	private socket: WebSocket | null = null;
 	private readonly pending = new Map<string, (reply: AppToPlugin) => void>();
 	connected = false;
 	/** The app's latest sound list. Kept across a disconnect so keys hold on to their images. */
 	sounds: SoundSummary[] = [];
+	/** Ids of sounds currently playing in the desktop app. Cleared on disconnect. */
+	playingIds = new Set<string>();
+	/** Latest state of the monitor and broadcast buses, or null while disconnected. */
+	audio: AudioState | null = null;
 
 	connect(): void {
 		// The app offers to update the plugin when this is older than the one it bundles.
@@ -35,13 +51,27 @@ class AppClient extends EventEmitter<{ soundsChanged: [SoundSummary[]] }> {
 			} catch {
 				return;
 			}
-			if (msg.type === "soundsChanged") this.setSounds(msg.sounds);
-			else this.pending.get(msg.requestId)?.(msg);
+			switch (msg.type) {
+				case "soundsChanged":
+					this.setSounds(msg.sounds);
+					break;
+				case "playbackChanged":
+					this.setPlaying(msg.playingIds);
+					break;
+				case "audioChanged":
+					this.setAudio(msg.audio);
+					break;
+				default:
+					this.pending.get(msg.requestId)?.(msg);
+					break;
+			}
 		});
 		// "error" is always followed by "close"; reconnect only from "close" to avoid double timers.
 		socket.on("error", () => {});
 		socket.on("close", () => {
 			this.connected = false;
+			if (this.playingIds.size > 0) this.setPlaying([]);
+			if (this.audio !== null) this.setAudio(null);
 			if (this.socket === socket) setTimeout(() => this.connect(), RECONNECT_MS);
 		});
 	}
@@ -49,6 +79,16 @@ class AppClient extends EventEmitter<{ soundsChanged: [SoundSummary[]] }> {
 	private setSounds(sounds: SoundSummary[]): void {
 		this.sounds = sounds;
 		this.emit("soundsChanged", sounds);
+	}
+
+	private setPlaying(ids: string[]): void {
+		this.playingIds = new Set(ids);
+		this.emit("playbackChanged", this.playingIds);
+	}
+
+	private setAudio(audio: AudioState | null): void {
+		this.audio = audio;
+		this.emit("audioChanged", audio);
 	}
 
 	/** Returns false when the app is not reachable. */
@@ -87,10 +127,34 @@ class AppClient extends EventEmitter<{ soundsChanged: [SoundSummary[]] }> {
 		return reply?.type === "playResult" ? reply.ok : true;
 	}
 
+	/** Notifies the app that a Play Sound key was released (stops the sound in `hold` mode). */
+	release(soundId: string): boolean {
+		return this.send({ type: "release", soundId });
+	}
+
+	/** Plays a random ready sound. Resolves false when disconnected or no sounds are ready. */
+	async playRandom(): Promise<boolean> {
+		if (!this.connected) return false;
+		const reply = await this.ask((requestId) => ({ type: "playRandom", requestId }));
+		return reply?.type === "playResult" ? reply.ok : false;
+	}
+
 	/** A sound's image as a data URL, or null when it has none or the app does not answer. */
 	async image(soundId: string): Promise<string | null> {
 		const reply = await this.ask((requestId) => ({ type: "getImage", soundId, requestId }));
 		return reply?.type === "image" ? reply.image : null;
+	}
+
+	toggleMute(bus: BusName): boolean {
+		return this.send({ type: "toggleMute", bus });
+	}
+
+	adjustVolume(bus: BusName, delta: number): boolean {
+		return this.send({ type: "adjustVolume", bus, delta });
+	}
+
+	setVolume(bus: BusName, volume: number): boolean {
+		return this.send({ type: "setVolume", bus, volume });
 	}
 }
 

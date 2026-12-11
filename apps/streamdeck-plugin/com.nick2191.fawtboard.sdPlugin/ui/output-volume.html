@@ -1,0 +1,83 @@
+<!doctype html>
+<html>
+	<head lang="en">
+		<title>Output Volume Settings</title>
+		<meta charset="utf-8" />
+		<script src="sdpi-components.js"></script>
+		<style>
+			[hidden] {
+				display: none !important;
+			}
+		</style>
+	</head>
+
+	<body>
+		<sdpi-item label="Output">
+			<sdpi-select setting="bus" default="broadcast">
+				<option value="broadcast">Others hear (Broadcast)</option>
+				<option value="monitor">You hear (Monitor)</option>
+			</sdpi-select>
+		</sdpi-item>
+
+		<sdpi-item id="mode-item" label="Key action">
+			<sdpi-select id="mode-select" setting="mode" default="up">
+				<option value="up">Volume Up</option>
+				<option value="down">Volume Down</option>
+				<option value="set">Set Volume</option>
+			</sdpi-select>
+		</sdpi-item>
+
+		<sdpi-item id="step-item" label="Step">
+			<sdpi-select setting="step" default="5">
+				<option value="1">1%</option>
+				<option value="2">2%</option>
+				<option value="5">5%</option>
+				<option value="10">10%</option>
+				<option value="15">15%</option>
+				<option value="25">25%</option>
+			</sdpi-select>
+		</sdpi-item>
+
+		<sdpi-item id="target-item" label="Target" hidden>
+			<sdpi-range setting="target" default="100" min="0" max="100" step="5" showlabels>
+				<span slot="min">0%</span>
+				<span slot="max">100%</span>
+			</sdpi-range>
+		</sdpi-item>
+
+		<script>
+			const modeItem = document.getElementById("mode-item");
+			const modeSelect = document.getElementById("mode-select");
+			const stepItem = document.getElementById("step-item");
+			const targetItem = document.getElementById("target-item");
+
+			let isEncoder = false;
+			function syncVisibility(mode) {
+				if (isEncoder) {
+					modeItem.hidden = true;
+					stepItem.hidden = false;
+					targetItem.hidden = true;
+					return;
+				}
+				modeItem.hidden = false;
+				const isSet = mode === "set";
+				stepItem.hidden = isSet;
+				targetItem.hidden = !isSet;
+			}
+
+			modeSelect.addEventListener("valuechange", () => syncVisibility(modeSelect.value));
+
+			const client = window.SDPIComponents?.streamDeckClient;
+			if (client) {
+				client.getConnectionInfo().then((info) => {
+					const payload = info?.actionInfo?.payload;
+					isEncoder = payload?.controller === "Encoder";
+					syncVisibility(payload?.settings?.mode || "up");
+				});
+				client.didReceiveSettings.subscribe((ev) => {
+					syncVisibility(ev?.payload?.settings?.mode || "up");
+				});
+			}
+		</script>
+	</body>
+</html>

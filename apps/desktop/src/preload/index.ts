@@ -62,7 +62,13 @@ const fawtboard = {
     subscribe('engine:play', (id: string, requestId: number) =>
       ipcRenderer.send('engine:played', requestId, cb(id))
     ),
+  onRelease: (cb: (id: string) => void): (() => void) => subscribe('engine:release', cb),
+  onPlayRandom: (cb: () => boolean): (() => void) =>
+    subscribe('engine:playRandom', (requestId: number) =>
+      ipcRenderer.send('engine:played', requestId, cb())
+    ),
   onStopAll: (cb: () => void): (() => void) => subscribe('engine:stopAll', cb),
+  reportPlayback: (playingIds: string[]): void => ipcRenderer.send('engine:playback', playingIds),
   onStreamDeckStatus: (cb: (status: StreamDeckStatus) => void): (() => void) =>
     subscribe('streamDeck:status', cb),
   onUpdateStatus: (cb: (status: UpdateStatus) => void): (() => void) =>

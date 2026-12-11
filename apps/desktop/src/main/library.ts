@@ -24,7 +24,9 @@ function defaultLibrary(): Library {
       monitor: SYSTEM_DEFAULT_DEVICE,
       broadcast: null,
       monitorVolume: 1,
-      broadcastVolume: 1
+      broadcastVolume: 1,
+      monitorMuted: false,
+      broadcastMuted: false
     },
     settings: { theme: 'dark', accent: 'volt', addFolder: null, autoUpdate: false }
   }
@@ -139,6 +141,34 @@ export class LibraryStore extends EventEmitter<{ changed: [Library] }> {
 
   setAudio(patch: Partial<AudioConfig>): void {
     this.commit({ ...this.library, audio: { ...this.library.audio, ...patch } })
+  }
+
+  toggleMute(bus: 'monitor' | 'broadcast'): void {
+    const muteKey = bus === 'monitor' ? 'monitorMuted' : 'broadcastMuted'
+    const volKey = bus === 'monitor' ? 'monitorVolume' : 'broadcastVolume'
+    const nextMuted = !this.library.audio[muteKey]
+    const patch: Partial<AudioConfig> = { [muteKey]: nextMuted }
+    if (!nextMuted && this.library.audio[volKey] === 0) patch[volKey] = 1
+    this.setAudio(patch)
+  }
+
+  adjustVolume(bus: 'monitor' | 'broadcast', delta: number): void {
+    const muteKey = bus === 'monitor' ? 'monitorMuted' : 'broadcastMuted'
+    const volKey = bus === 'monitor' ? 'monitorVolume' : 'broadcastVolume'
+    const current = this.library.audio[volKey]
+    const next = Math.round(Math.min(1, Math.max(0, current + delta)) * 100) / 100
+    const patch: Partial<AudioConfig> = { [volKey]: next }
+    if (delta > 0 && this.library.audio[muteKey]) patch[muteKey] = false
+    this.setAudio(patch)
+  }
+
+  setVolume(bus: 'monitor' | 'broadcast', volume: number): void {
+    const muteKey = bus === 'monitor' ? 'monitorMuted' : 'broadcastMuted'
+    const volKey = bus === 'monitor' ? 'monitorVolume' : 'broadcastVolume'
+    const next = Math.round(Math.min(1, Math.max(0, volume)) * 100) / 100
+    const patch: Partial<AudioConfig> = { [volKey]: next }
+    if (next > 0 && this.library.audio[muteKey]) patch[muteKey] = false
+    this.setAudio(patch)
   }
 
   setSettings(patch: Partial<Settings>): void {

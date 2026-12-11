@@ -16,6 +16,25 @@
 				{
 					"Image": "imgs/actions/sound/key",
 					"TitleAlignment": "bottom"
+				},
+				{
+					"Image": "imgs/actions/sound/key-playing",
+					"TitleAlignment": "bottom"
+				}
+			]
+		},
+		{
+			"Name": "Play Random Sound",
+			"UUID": "com.nick2191.fawtboard.play-random",
+			"Icon": "imgs/actions/play-random/icon",
+			"Tooltip": "Plays a random ready sound from your fawtboard library.",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/actions/play-random/key",
+					"TitleAlignment": "bottom"
 				}
 			]
 		},
@@ -30,6 +49,57 @@
 			"States": [
 				{
 					"Image": "imgs/actions/stop-all/key",
+					"TitleAlignment": "bottom"
+				},
+				{
+					"Image": "imgs/actions/stop-all/key-active",
+					"TitleAlignment": "bottom"
+				}
+			]
+		},
+		{
+			"Name": "Mute Output",
+			"UUID": "com.nick2191.fawtboard.mute",
+			"Icon": "imgs/actions/mute/icon",
+			"Tooltip": "Mute or unmute either what you hear or what others hear.",
+			"PropertyInspectorPath": "ui/mute-output.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/actions/mute/key",
+					"TitleAlignment": "bottom"
+				},
+				{
+					"Image": "imgs/actions/mute/key-muted",
+					"TitleAlignment": "bottom"
+				}
+			]
+		},
+		{
+			"Name": "Output Volume",
+			"UUID": "com.nick2191.fawtboard.volume",
+			"Icon": "imgs/actions/volume/icon",
+			"Tooltip": "Adjust volume or mute either output from a Stream Deck+ dial or key.",
+			"PropertyInspectorPath": "ui/output-volume.html",
+			"Controllers": [
+				"Keypad",
+				"Encoder"
+			],
+			"Encoder": {
+				"Icon": "imgs/actions/volume/dial-broadcast",
+				"StackColor": "#FF4769",
+				"layout": "$B1",
+				"TriggerDescription": {
+					"Rotate": "Adjust volume",
+					"Push": "Mute / Unmute",
+					"Touch": "Mute / Unmute"
+				}
+			},
+			"States": [
+				{
+					"Image": "imgs/actions/volume/key",
 					"TitleAlignment": "bottom"
 				}
 			]
